@@ -90,6 +90,55 @@ def is_market_open(dt: datetime | None = None) -> bool:
     return time(9, 30) <= dt.time() <= time(16, 0)
 
 
+def market_clock_info() -> dict:
+    """
+    Build a small dict for the sidebar Market Clock, converting US market
+    times into the user's local timezone (Config.USER_TIMEZONE).
+    """
+    try:
+        user_tz = ZoneInfo(getattr(Config, "USER_TIMEZONE", "Australia/Brisbane"))
+    except Exception:
+        user_tz = ZoneInfo("Australia/Brisbane")
+
+    ny = now_ny()
+    local = ny.astimezone(user_tz)
+
+    def to_local(h, m):
+        return ny.replace(hour=h, minute=m, second=0, microsecond=0).astimezone(user_tz)
+
+    def fmt(dt):
+        return dt.strftime("%I:%M %p").lstrip("0")
+
+    weekday = ny.weekday() < 5
+    t = ny.time()
+    session = "OPEN" if (weekday and time(9, 30) <= t < time(16, 0)) else "CLOSED"
+    orb_live = weekday and time(9, 35) <= t < time(12, 0)
+
+    if orb_live:
+        orb_status = "LIVE NOW"
+    else:
+        nxt = ny.replace(hour=9, minute=35, second=0, microsecond=0)
+        if t >= time(9, 35):
+            nxt = nxt + timedelta(days=1)
+        while nxt.weekday() >= 5:
+            nxt = nxt + timedelta(days=1)
+        delta = nxt - ny
+        hrs = int(delta.total_seconds() // 3600)
+        mins = int((delta.total_seconds() % 3600) // 60)
+        orb_status = f"opens in {hrs}h {mins}m"
+
+    return {
+        "local_time": local.strftime("%I:%M:%S %p").lstrip("0"),
+        "local_day": local.strftime("%a"),
+        "local_zone": str(user_tz).split("/")[-1].replace("_", " "),
+        "ny_time": ny.strftime("%I:%M %p").lstrip("0"),
+        "session": session,
+        "orb_window": f"{fmt(to_local(9, 35))} – {fmt(to_local(12, 0))}",
+        "orb_status": orb_status,
+        "mkt_window": f"{fmt(to_local(9, 30))} – {fmt(to_local(16, 0))}",
+    }
+
+
 # ═════════════════════════════════════════════════════════════════════
 # Database (SQLite)
 # ═════════════════════════════════════════════════════════════════════

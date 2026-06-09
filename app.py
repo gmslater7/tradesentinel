@@ -28,7 +28,7 @@ import customtkinter as ctk
 from backend import (AlpacaBroker, Database, Intel, Learner, MarketData,
                      MISTAKE_CATEGORIES, Notifier, ORBProcessor, OUTCOMES,
                      RiskManager, fmt_money, fmt_price, is_market_open, log,
-                     now_ny, params_from_settings)
+                     market_clock_info, now_ny, params_from_settings)
 from config import Config
 
 # ═════════════════════════════════════════════════════════════════════
@@ -430,6 +430,28 @@ class TradeSentinelApp(ctk.CTk):
                               font=F_BODY, corner_radius=8, command=lambda i=label: self.show_view(i))
             b.pack(fill="x", padx=10, pady=2)
             self.nav[label] = b
+
+        # ── Market Clock (your local time + US session in your time) ──
+        mc = ctk.CTkFrame(sb, fg_color=BG_CARD, corner_radius=10, border_width=1,
+                          border_color=BORDER)
+        mc.pack(fill="x", padx=10, pady=(16, 4))
+        ctk.CTkLabel(mc, text="MARKET CLOCK", font=F_LABEL, text_color=TEXT_DIM).pack(
+            anchor="w", padx=12, pady=(10, 2))
+        self.mc_local = ctk.CTkLabel(mc, text="—", font=(_MONO, 16, "bold"), text_color=TEXT)
+        self.mc_local.pack(anchor="w", padx=12)
+        self.mc_zone = ctk.CTkLabel(mc, text="", font=F_TINY, text_color=TEXT_MUTED)
+        self.mc_zone.pack(anchor="w", padx=12, pady=(0, 6))
+
+        self.mc_session = ctk.CTkLabel(mc, text="US market: —", font=F_SMALL,
+                                       text_color=TEXT_MUTED)
+        self.mc_session.pack(anchor="w", padx=12)
+        ctk.CTkLabel(mc, text="ORB window (your time)", font=F_TINY,
+                     text_color=TEXT_DIM).pack(anchor="w", padx=12, pady=(6, 0))
+        self.mc_orb = ctk.CTkLabel(mc, text="—", font=F_SMALL, text_color=TEXT)
+        self.mc_orb.pack(anchor="w", padx=12)
+        self.mc_orb_status = ctk.CTkLabel(mc, text="", font=F_SMALL, text_color=TEAL)
+        self.mc_orb_status.pack(anchor="w", padx=12, pady=(0, 10))
+
         ctk.CTkLabel(sb, text="Ctrl+R  Scan\nCtrl+E  Execute best\nCtrl+W  Close all",
                      font=F_TINY, text_color=TEXT_DIM, justify="left").pack(
             side="bottom", padx=20, pady=16, anchor="w")
@@ -750,7 +772,25 @@ class TradeSentinelApp(ctk.CTk):
         session = "OPEN" if is_market_open(ny) else "CLOSED"
         self.h_clock.configure(text=f"{ny.strftime('%H:%M:%S')} ET  •  {session}",
                                text_color=GREEN if session == "OPEN" else TEXT_DIM)
+        self._update_market_clock()
         self.after(1000, self._tick_clock)
+
+    def _update_market_clock(self):
+        try:
+            info = market_clock_info()
+        except Exception:
+            return
+        self.mc_local.configure(text=info["local_time"])
+        self.mc_zone.configure(text=f"{info['local_day']} · {info['local_zone']} (your time)")
+        open_now = info["session"] == "OPEN"
+        self.mc_session.configure(
+            text=f"US market: {info['session']}   ({info['mkt_window']})",
+            text_color=GREEN if open_now else TEXT_MUTED)
+        self.mc_orb.configure(text=info["orb_window"])
+        live = info["orb_status"] == "LIVE NOW"
+        self.mc_orb_status.configure(
+            text=("● " + info["orb_status"]) if live else info["orb_status"],
+            text_color=GREEN if live else TEXT_DIM)
 
     def _toggle_auto(self):
         self._auto = bool(self.auto_switch.get())

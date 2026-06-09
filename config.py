@@ -77,6 +77,8 @@ class Config:
 
     # ── App behaviour ────────────────────────────────────────────────
     AUTO_REFRESH_SECONDS: int = 60
+    # Your local timezone, used for the sidebar Market Clock display.
+    USER_TIMEZONE: str = os.getenv("USER_TIMEZONE", "Australia/Brisbane")
     WATCHLIST: list[str] = _as_list(
         os.getenv("WATCHLIST"),
         default=["AAPL", "NVDA", "TSLA", "AMD", "MSFT", "META", "AMZN", "GOOGL", "SPY", "QQQ"],
