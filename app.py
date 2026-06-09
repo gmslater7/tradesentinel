@@ -360,7 +360,7 @@ class TradeSentinelApp(ctk.CTk):
 
         self._build()
         self.bind("<Control-r>", lambda e: self.run_scan())
-        self.bind("<Control-e>", lambda e: self._exec_top())
+        self.bind("<Control-e>", lambda e: self.execute_best())
         self.bind("<Control-w>", lambda e: self.close_all())
 
         self.after(300, self._connect_async)
@@ -430,7 +430,7 @@ class TradeSentinelApp(ctk.CTk):
                               font=F_BODY, corner_radius=8, command=lambda i=label: self.show_view(i))
             b.pack(fill="x", padx=10, pady=2)
             self.nav[label] = b
-        ctk.CTkLabel(sb, text="Ctrl+R  Scan\nCtrl+E  Execute top\nCtrl+W  Close all",
+        ctk.CTkLabel(sb, text="Ctrl+R  Scan\nCtrl+E  Execute best\nCtrl+W  Close all",
                      font=F_TINY, text_color=TEXT_DIM, justify="left").pack(
             side="bottom", padx=20, pady=16, anchor="w")
 
@@ -487,6 +487,11 @@ class TradeSentinelApp(ctk.CTk):
                                       command=self.run_scan)
         self.scan_btn.pack(side="right", padx=8, pady=10)
         attach_tooltip(self.scan_btn, "Scan the watchlist now (Ctrl+R)")
+        self.best_btn = ctk.CTkButton(bar, text="⚡  Execute Best", width=150, height=34,
+                                      fg_color=GREEN, hover_color="#2bdc8e", font=F_BODYB,
+                                      command=self.execute_best)
+        self.best_btn.pack(side="right", padx=8, pady=10)
+        attach_tooltip(self.best_btn, "Place the highest-confidence signal for you (Ctrl+E)")
         self.auto_switch = ctk.CTkSwitch(bar, text="Auto", font=F_SMALL, progress_color=TEAL,
                                          command=self._toggle_auto)
         self.auto_switch.select()
@@ -819,12 +824,39 @@ class TradeSentinelApp(ctk.CTk):
                 self.notifier.alert_signal(s)
                 break
 
-    def _exec_top(self):
-        for s in self._signals:
-            if s.get("action") in ("long", "short"):
-                self.open_execute(s)
-                return
-        self.set_status("No actionable signal to execute.", AMBER)
+    def execute_best(self):
+        """One-click: place the highest-confidence actionable signal (after a
+        quick confirm) using the entry/stop/target/size the app calculated."""
+        candidates = [s for s in self._signals
+                      if s.get("action") in ("long", "short")
+                      and s.get("symbol") not in self._dismissed]
+        if not candidates:
+            self.set_status("No actionable signal yet — run an ORB scan first.", AMBER)
+            messagebox.showinfo("Nothing to execute",
+                                "There's no actionable signal right now.\n"
+                                "Click ▶ Run ORB Scan, then try again.")
+            return
+        best = max(candidates, key=lambda s: s.get("confidence", 0))
+
+        acct = self.broker.get_account()
+        equity = acct.equity if acct else Config.ACCOUNT_SIZE
+        entry = best.get("entry") or 0.0
+        stop = best.get("stop") or 0.0
+        qty = int(best.get("qty") or 0)
+        risk_d = abs(entry - stop) * qty
+        risk_pct = (risk_d / equity * 100.0) if equity > 0 else 0.0
+
+        summary = (
+            f"{best['action'].upper()}  {best['symbol']}     "
+            f"(confidence {best.get('confidence', 0):.0f}%)\n\n"
+            f"Entry ~ {fmt_price(entry)}     Stop {fmt_price(stop)}     "
+            f"Target {fmt_price(best.get('tp1'))}\n"
+            f"Quantity: {qty} shares\n"
+            f"Risk: {fmt_money(risk_d)}  ({risk_pct:.2f}% of equity)\n\n"
+            f"Place this {'PAPER' if Config.ALPACA_PAPER else 'LIVE'} order now?"
+        )
+        if messagebox.askyesno("Execute best signal", summary):
+            self._submit(best)
 
     # ── execute ────────────────────────────────────────────────────────
     def open_execute(self, signal):
