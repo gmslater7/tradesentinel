@@ -1,0 +1,19 @@
+# Secrets — never upload your real keys
+.env
+
+# Local database & logs
+journal.db
+*.sqlite
+*.sqlite3
+logs/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# macOS
+.DS_Store

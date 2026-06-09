@@ -1,0 +1,20 @@
+# ── TradeSentinel (simple edition) — dependencies ───────────────────
+# Python 3.11+ required.  Install with:  pip install -r requirements.txt
+
+# Core (required to run)
+customtkinter>=5.2.2
+pandas>=2.2.0
+numpy>=1.26.0
+alpaca-py>=0.21.0
+python-dotenv>=1.0.1
+requests>=2.31.0
+
+# Optional extras (the app runs fine without these — install if you want them)
+plyer>=2.1.0           # desktop pop-up notifications
+CTkToolTip>=0.8        # hover tooltips on cards/buttons
+matplotlib>=3.8.0      # in-app candlestick charts
+mplfinance>=0.12.10b0  # nicer candlestick charts
+plotly>=5.20.0         # interactive browser charts (fallback)
+
+# Optional: build a .exe later
+# pyinstaller>=6.5.0
