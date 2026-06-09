@@ -452,6 +452,31 @@ class TradeSentinelApp(ctk.CTk):
         self.mc_orb_status = ctk.CTkLabel(mc, text="", font=F_SMALL, text_color=TEAL)
         self.mc_orb_status.pack(anchor="w", padx=12, pady=(0, 10))
 
+        # ── Today's Movers (most-active "stocks in play") ─────────────
+        mv = ctk.CTkFrame(sb, fg_color=BG_CARD, corner_radius=10, border_width=1,
+                          border_color=BORDER)
+        mv.pack(fill="x", padx=10, pady=(4, 4))
+        head = ctk.CTkFrame(mv, fg_color="transparent")
+        head.pack(fill="x", padx=12, pady=(10, 2))
+        ctk.CTkLabel(head, text="TODAY'S MOVERS", font=F_LABEL,
+                     text_color=TEXT_DIM).pack(side="left")
+        ctk.CTkButton(head, text="↻", width=24, height=22, fg_color=BG_ELEV,
+                      hover_color=BORDER_LIGHT, command=self.refresh_movers).pack(side="right")
+        self.movers_box = ctk.CTkFrame(mv, fg_color="transparent")
+        self.movers_box.pack(fill="x", padx=8, pady=(0, 6))
+        self._movers_placeholder = ctk.CTkLabel(self.movers_box, text="Tap ↻ to load",
+                                                font=F_TINY, text_color=TEXT_DIM)
+        self._movers_placeholder.pack(pady=6)
+        self.scan_movers_btn = ctk.CTkButton(mv, text="Scan movers", height=28, fg_color=TEAL,
+                                             hover_color=TEAL_HOVER, font=F_SMALL,
+                                             command=self.scan_movers)
+        self.scan_movers_btn.pack(fill="x", padx=10, pady=(0, 6))
+        self.add_movers_btn = ctk.CTkButton(mv, text="Add to watchlist", height=28,
+                                            fg_color=BG_ELEV, hover_color=BORDER_LIGHT,
+                                            font=F_SMALL, command=self.add_movers_to_watchlist)
+        self.add_movers_btn.pack(fill="x", padx=10, pady=(0, 10))
+        self._movers: list[dict] = []
+
         ctk.CTkLabel(sb, text="Ctrl+R  Scan\nCtrl+E  Execute best\nCtrl+W  Close all",
                      font=F_TINY, text_color=TEXT_DIM, justify="left").pack(
             side="bottom", padx=20, pady=16, anchor="w")
@@ -791,6 +816,70 @@ class TradeSentinelApp(ctk.CTk):
         self.mc_orb_status.configure(
             text=("● " + info["orb_status"]) if live else info["orb_status"],
             text_color=GREEN if live else TEXT_DIM)
+
+    # ── Today's Movers ────────────────────────────────────────────────
+    def refresh_movers(self):
+        self.set_status("Fetching today's movers…")
+
+        def work():
+            movers = self.processor.market.get_top_movers(limit=10)
+            self.after(0, lambda: self._render_movers(movers))
+        self.pool.submit(work)
+
+    def _render_movers(self, movers):
+        self._movers = movers or []
+        for c in self.movers_box.winfo_children():
+            c.destroy()
+        if not self._movers:
+            ctk.CTkLabel(self.movers_box,
+                         text="No data (market closed\nor add Alpaca keys).",
+                         font=F_TINY, text_color=TEXT_DIM, justify="center").pack(pady=6)
+            self.set_status("No movers available right now.", AMBER)
+            return
+        for m in self._movers:
+            row = ctk.CTkFrame(self.movers_box, fg_color="transparent")
+            row.pack(fill="x", pady=1)
+            ctk.CTkLabel(row, text=m["symbol"], font=(_MONO, 11, "bold"),
+                         text_color=TEXT).pack(side="left", padx=(4, 0))
+            chg = m.get("change_pct")
+            if chg is not None:
+                ctk.CTkLabel(row, text=f"{chg:+.1f}%", font=(_MONO, 10),
+                             text_color=GREEN if chg >= 0 else RED).pack(side="right", padx=(0, 4))
+        self.set_status(f"Loaded {len(self._movers)} movers.", TEAL)
+
+    def scan_movers(self):
+        if not self._movers:
+            self.set_status("Load movers first (tap ↻).", AMBER)
+            self.refresh_movers()
+            return
+        symbols = [m["symbol"] for m in self._movers]
+        self.scan_btn.configure(state="disabled", text="Scanning…")
+        self.set_status(f"Scanning {len(symbols)} movers…")
+
+        def work():
+            try:
+                orb = self.processor.process_watchlist(symbols)
+                congress = self.intel.fetch_congress()
+                whale = self.intel.fetch_whales(symbols)
+                signals = self.intel.combine(orb, congress, whale)
+            except Exception as exc:
+                log.error("Mover scan failed: %s", exc)
+                signals = []
+            self.after(0, lambda: self._on_scan(signals))
+        self.pool.submit(work)
+
+    def add_movers_to_watchlist(self):
+        if not self._movers:
+            self.set_status("Load movers first (tap ↻).", AMBER)
+            return
+        current = list(Config.WATCHLIST)
+        added = [m["symbol"] for m in self._movers if m["symbol"] not in current]
+        if not added:
+            self.set_status("Movers already in your watchlist.", TEXT_MUTED)
+            return
+        Config.WATCHLIST = current + added
+        self.db.set_setting("WATCHLIST", Config.WATCHLIST)
+        self.set_status(f"Added {len(added)} movers to watchlist: {', '.join(added)}", TEAL)
 
     def _toggle_auto(self):
         self._auto = bool(self.auto_switch.get())

@@ -469,6 +469,62 @@ class MarketData:
             log.error("get_intraday_bars failed for %s: %s", symbol, exc)
             return _empty_ohlcv()
 
+    def get_top_movers(self, limit: int = 10) -> list[dict]:
+        """
+        Return today's most-active US stocks (the names actually 'in play').
+        Uses Alpaca's free screener endpoint. Each item:
+            {symbol, price, change_pct, volume}
+        Returns [] if unavailable (no keys / market closed / network).
+        """
+        if not Config.alpaca_configured():
+            return []
+        # Most-active by volume (great proxy for high-RVOL "stocks in play").
+        payload = _http_get(
+            "https://data.alpaca.markets/v1beta1/screener/stocks/most-actives",
+            params={"by": "volume", "top": max(1, min(limit, 25))},
+            headers={"APCA-API-KEY-ID": Config.ALPACA_API_KEY,
+                     "APCA-API-SECRET-KEY": Config.ALPACA_SECRET_KEY})
+        movers = []
+        for r in (payload or {}).get("most_actives", []):
+            sym = (r.get("symbol") or "").upper()
+            if sym:
+                movers.append({"symbol": sym, "volume": _to_float(r.get("volume")),
+                               "trade_count": _to_float(r.get("trade_count"))})
+
+        # Enrich with price + % change from the daily bar (best-effort).
+        if movers:
+            self._enrich_movers(movers)
+        log.info("Top movers fetched: %d", len(movers))
+        return movers[:limit]
+
+    def _enrich_movers(self, movers: list[dict]) -> None:
+        client = self._get_client()
+        if client is None:
+            return
+        try:
+            from alpaca.data.requests import StockBarsRequest
+            from alpaca.data.timeframe import TimeFrame, TimeFrameUnit
+            syms = [m["symbol"] for m in movers]
+            req = StockBarsRequest(
+                symbol_or_symbols=syms,
+                timeframe=TimeFrame(1, TimeFrameUnit.Day),
+                start=datetime.now(timezone.utc) - timedelta(days=5), feed="iex")
+            df = client.get_stock_bars(req).df
+            if df is None or df.empty:
+                return
+            for m in movers:
+                try:
+                    sub = df.xs(m["symbol"], level="symbol") if isinstance(df.index, pd.MultiIndex) else df
+                    last = float(sub["close"].iloc[-1])
+                    prev = float(sub["close"].iloc[-2]) if len(sub) > 1 else last
+                    m["price"] = round(last, 2)
+                    m["change_pct"] = round((last - prev) / prev * 100.0, 2) if prev else 0.0
+                except Exception:
+                    m["price"] = None
+                    m["change_pct"] = None
+        except Exception as exc:
+            log.warning("Mover enrichment failed: %s", exc)
+
 
 def _empty_ohlcv() -> pd.DataFrame:
     df = pd.DataFrame(columns=["open", "high", "low", "close", "volume"])
