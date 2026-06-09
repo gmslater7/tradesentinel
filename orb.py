@@ -56,6 +56,11 @@ class ORBParams:
     t_open: int = Config.SESSION_OPEN_MIN
     t_cutoff: int = Config.SESSION_CUTOFF_MIN
 
+    # TEST MODE (paper only): ignore the time window + entry filters so you can
+    # watch the execute->order->journal pipeline run anytime. Turn OFF to trade
+    # your real, filtered strategy. Set from the UI toggle.
+    test_mode: bool = False
+
     @property
     def bars_per_day(self) -> int:
         if self.bar_minutes <= 0:
@@ -113,6 +118,47 @@ class ORBStrategy:
         if enriched.empty:
             return ORBSignal(symbol=symbol, reason="Insufficient data")
         return self._evaluate_row(symbol, enriched, enriched.iloc[-1])
+
+    def build_trade(self, symbol: str, df: pd.DataFrame, action: str) -> dict | None:
+        """
+        Build a sized trade plan for a forced direction (used by the webhook
+        when TradingView is the trigger). Uses the latest session's ORB levels
+        for stop/target and risk-based sizing. Returns a signal-style dict, or
+        None if the opening range isn't available yet.
+        """
+        if df is None or len(df) == 0:
+            return None
+        data = self.prepare(df)
+        if data.empty:
+            return None
+        row = data.iloc[-1]
+        if pd.isna(row.get("orb_high")) or pd.isna(row.get("orb_low")):
+            return None
+
+        close = float(row["close"])
+        orb_high = float(row["orb_high"])
+        orb_low = float(row["orb_low"])
+        orb_range = orb_high - orb_low
+
+        if action == "long":
+            entry, stop, tp1 = close, orb_low, orb_high + orb_range * self.p.tp1_mult
+            risk = entry - stop
+        else:
+            entry, stop, tp1 = close, orb_high, orb_low - orb_range * self.p.tp1_mult
+            risk = stop - entry
+
+        qty = self._position_size(risk)
+        if qty <= 0 or risk <= 0:
+            return None
+        reward = (tp1 - entry) if action == "long" else (entry - tp1)
+        rr = round(reward / risk, 2) if risk > 0 else 0.0
+        return {
+            "symbol": symbol, "action": action,
+            "entry": round(entry, 4), "stop": round(stop, 4), "tp1": round(tp1, 4),
+            "qty": qty, "rr": rr,
+            "confidence": float(row.get("rvol") or 0) and None or 0.0,
+            "reason": "TradingView webhook trigger",
+        }
 
     def backtest(self, symbol: str, df: pd.DataFrame) -> dict:
         """Event-driven backtest mirroring the Pine execution model."""
@@ -210,8 +256,9 @@ class ORBStrategy:
 
         if not bool(row["orb_ready"]):
             sig.reason = "Opening range not yet formed"
-            return sig
-        if not bool(row["is_trade_bar"]):
+            if not self.p.test_mode:
+                return sig
+        if not bool(row["is_trade_bar"]) and not self.p.test_mode:
             sig.reason = "Outside trade window (09:35-12:00 ET)"
             return sig
         if pd.isna(row["orb_high"]) or pd.isna(row["orb_low"]) or pd.isna(row["orb_range"]):
@@ -230,8 +277,16 @@ class ORBStrategy:
         long_breakout = close > orb_high
         short_breakout = close < orb_low
         if not (long_breakout or short_breakout):
-            sig.reason = "No breakout (close inside opening range)"
-            return sig
+            if self.p.test_mode:
+                # No real breakout, but in test mode pick the nearer side so a
+                # demo trade can be built and executed on paper.
+                if (close - orb_low) <= (orb_high - close):
+                    short_breakout = True
+                else:
+                    long_breakout = True
+            else:
+                sig.reason = "No breakout (close inside opening range)"
+                return sig
 
         rvol_ok = rvol_live >= self.p.rvol_min
         vwap_long_ok = (not self.p.require_vwap) or (close > vwap_val)
@@ -277,7 +332,11 @@ class ORBStrategy:
         sig.rr = round(rr, 2)
         sig.confidence = round(confidence, 1)
 
-        if passed and qty > 0:
+        if self.p.test_mode and qty > 0:
+            sig.action = direction
+            sig.qty = qty
+            sig.reason = "TEST MODE - filters bypassed (paper demo, not a real signal)"
+        elif passed and qty > 0:
             sig.action = direction
             sig.qty = qty
             sig.reason = f"{direction.upper()} breakout - all filters passed"

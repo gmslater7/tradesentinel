@@ -841,4 +841,5 @@ def params_from_settings(db: Database) -> ORBParams:
         ema_len=int(g("TRAIL_EMA_PERIOD", Config.TRAIL_EMA_PERIOD)),
         account_size=Config.ACCOUNT_SIZE,
         risk_pct=float(g("RISK_PER_TRADE", Config.RISK_PER_TRADE)) * 100.0,
+        test_mode=bool(g("TEST_MODE", False)),
     )

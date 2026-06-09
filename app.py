@@ -544,6 +544,14 @@ class TradeSentinelApp(ctk.CTk):
         self.auto_switch.select()
         self.auto_switch.pack(side="right", padx=8)
         attach_tooltip(self.auto_switch, f"Auto-rescan every {Config.AUTO_REFRESH_SECONDS}s")
+        self.test_switch = ctk.CTkSwitch(bar, text="🧪 Test", font=F_SMALL,
+                                         progress_color=AMBER, command=self._toggle_test)
+        if self.db.get_setting("TEST_MODE", False):
+            self.test_switch.select()
+        self.test_switch.pack(side="right", padx=8)
+        attach_tooltip(self.test_switch,
+                       "PAPER DEMO: ignores time window + filters so you can watch "
+                       "trades execute anytime. Turn OFF for real trading.")
 
         self.signal_list = ctk.CTkScrollableFrame(f, fg_color="transparent",
                                                   scrollbar_button_color=BORDER_LIGHT)
@@ -885,6 +893,24 @@ class TradeSentinelApp(ctk.CTk):
         self._auto = bool(self.auto_switch.get())
         self.set_status(f"Auto-refresh {'on' if self._auto else 'paused'}.",
                         TEAL if self._auto else AMBER)
+
+    def _toggle_test(self):
+        on = bool(self.test_switch.get())
+        self.db.set_setting("TEST_MODE", on)
+        self.processor.update_params(params_from_settings(self.db))
+        if on:
+            self.set_status("🧪 TEST MODE ON — paper demo, filters bypassed. Run a scan.", AMBER)
+            messagebox.showinfo(
+                "Test Mode ON",
+                "Test Mode lets you watch trades execute anytime on PAPER.\n\n"
+                "It ignores the market-hours window and the entry filters, so the "
+                "signals you see are NOT real setups — they're just for trying the "
+                "execute → order → journal flow.\n\n"
+                "Turn it OFF before trading your real strategy.")
+        else:
+            self.set_status("Test Mode OFF — real filtered strategy active.", TEAL)
+        # Re-scan so the change takes effect immediately.
+        self.run_scan()
 
     def _schedule_auto(self):
         self._auto_job = self.after(max(15, Config.AUTO_REFRESH_SECONDS) * 1000, self._auto_tick)
